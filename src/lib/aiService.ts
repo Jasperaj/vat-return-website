@@ -13,6 +13,14 @@ export interface AIConfig {
   ollamaUrl?: string;
 }
 
+// Thrown when the site's shared Gemini key has no quota left or is unavailable.
+export class SharedKeyError extends Error {
+  constructor(public code: string) {
+    super("Shared Gemini key unavailable: " + code);
+    this.name = "SharedKeyError";
+  }
+}
+
 export const vatReturnSchema = {
   type: Type.OBJECT,
   properties: {
@@ -99,16 +107,42 @@ export async function parseVatReturn(base64Data: string, mimeType: string, confi
     : PROMPT;
 
   if (activeProvider === "gemini") {
-    const apiKey = geminiKey || process.env.GEMINI_API_KEY;
-    if (!apiKey) throw new Error("Gemini API key is not configured.");
-    const ai = new GoogleGenAI({ apiKey });
     let modelName = config.geminiModel || "gemini-3-flash-preview";
-    
+
     // Upgrade to Pro for deep scans if currently on a flash model
     if (isDeepScan && modelName.includes("flash")) {
       modelName = "gemini-3.1-pro-preview";
     }
-    
+
+    // No personal key: use the site's shared key through the server-side proxy.
+    if (!geminiKey) {
+      const res = await fetch("/api/gemini", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: modelName,
+          prompt: SCAN_PROMPT,
+          mimeType,
+          base64Data,
+          responseSchema: vatReturnSchema,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        if (body.error === "quota_exhausted" || body.error === "rate_limited" || body.error === "shared_key_unavailable") {
+          throw new SharedKeyError(body.error);
+        }
+        if (body.error === "file_too_large") throw new Error("File is too large for the shared service. Add your own Gemini key in Settings, or upload a smaller file.");
+        throw new Error(body.message || "Gemini request failed.");
+      }
+      const { text } = await res.json();
+      const data = JSON.parse(text);
+      if (!data.isVatReturn) throw new Error("Invalid document.");
+      return data;
+    }
+
+    const ai = new GoogleGenAI({ apiKey: geminiKey });
+
     try {
       const response = await ai.models.generateContent({
         model: modelName,

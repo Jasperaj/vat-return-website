@@ -2,7 +2,8 @@ import React, { useState, useRef } from "react";
 import { Upload, FileText, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { parseVatReturn, AIConfig } from "@/lib/aiService";
+import { parseVatReturn, AIConfig, SharedKeyError } from "@/lib/aiService";
+import { notifySharedKeyExhausted } from "@/lib/sharedKeyNotice";
 import { VatReturn } from "@/types";
 import { toast } from "sonner";
 import { translations, Language } from "@/lib/translations";
@@ -62,6 +63,10 @@ export function FileUpload({ onUploadSuccess, lang }: FileUploadProps) {
             dateAdded: new Date().toLocaleString(),
           });
         } catch (err) {
+          if (err instanceof SharedKeyError) {
+            notifySharedKeyExhausted(lang);
+            break;
+          }
           console.error(`Error processing ${file.name}:`, err);
           errors.push(`${file.name}: ${err instanceof Error ? err.message : "Unknown error"}`);
         }

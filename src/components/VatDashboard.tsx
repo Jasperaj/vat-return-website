@@ -31,7 +31,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { AIConfig, AIProvider, testConnection, parseVatReturn } from "@/lib/aiService";
+import { AIConfig, AIProvider, testConnection, parseVatReturn, SharedKeyError } from "@/lib/aiService";
+import { notifySharedKeyExhausted, OPEN_AI_SETTINGS_EVENT } from "@/lib/sharedKeyNotice";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Check, AlertCircle, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
@@ -65,6 +66,12 @@ export default function VatDashboard() {
 
   const t = translations[lang];
   const ug = t.userGuide;
+
+  useEffect(() => {
+    const open = () => setIsSettingsOpen(true);
+    window.addEventListener(OPEN_AI_SETTINGS_EVENT, open);
+    return () => window.removeEventListener(OPEN_AI_SETTINGS_EVENT, open);
+  }, []);
 
   useEffect(() => {
     const saved = localStorage.getItem("vat_returns");
@@ -173,7 +180,12 @@ export default function VatDashboard() {
       toast.success(t.success, { id: toastId });
     } catch (error: any) {
       console.error("Recheck failed:", error);
-      toast.error(error.message || "Failed to re-process document.", { id: toastId });
+      if (error instanceof SharedKeyError) {
+        toast.dismiss(toastId);
+        notifySharedKeyExhausted(lang);
+      } else {
+        toast.error(error.message || "Failed to re-process document.", { id: toastId });
+      }
     } finally {
       setIsRechecking(false);
       setRecheckTargetId(null);
